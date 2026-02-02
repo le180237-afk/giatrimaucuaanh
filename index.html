@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Color Picker - Công Cụ Lấy Mã Màu</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #f1f5f9;
+        }
+        #canvas-container {
+            position: relative;
+            cursor: crosshair;
+            max-width: 100%;
+            overflow: auto;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+            background-color: #ffffff;
+            background-image: linear-gradient(45deg, #eee 25%, transparent 25%, transparent 75%, #eee 75%, #eee 100%), 
+                              linear-gradient(45deg, #eee 25%, white 25%, white 75%, #eee 75%, #eee 100%);
+            background-size: 20px 20px;
+            background-position: 0 0, 10px 10px;
+        }
+        #magnifier {
+            position: absolute;
+            pointer-events: none;
+            border: 4px solid #fff;
+            border-radius: 50%;
+            box-shadow: 0 0 10px rgba(0,0,0,0.3);
+            display: none;
+            width: 120px;
+            height: 120px;
+            overflow: hidden;
+            z-index: 50;
+        }
+        #magnifier-canvas {
+            image-rendering: pixelated;
+        }
+    </style>
+</head>
+<body class="min-h-screen p-4 md:p-8">
+    <div class="max-w-5xl mx-auto">
+        <header class="mb-8 text-center">
+            <h1 class="text-3xl font-bold text-slate-800 mb-2">🎨 Trình Lấy Mã Màu Hình Ảnh</h1>
+            <p class="text-slate-600">Tải ảnh lên, di chuyển chuột để soi màu và click để copy mã HEX.</p>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-4 gap-6">
+            <!-- Sidebar: Controls & Info -->
+            <div class="lg:col-span-1 space-y-6">
+                <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+                    <label class="block mb-4">
+                        <span class="sr-only">Chọn hình ảnh</span>
+                        <input type="file" id="imageInput" accept="image/*" 
+                            class="block w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer"/>
+                    </label>
+
+                    <div class="space-y-4">
+                        <div>
+                            <p class="text-xs font-bold text-slate-400 uppercase mb-1">Xem trước</p>
+                            <div id="colorPreview" class="w-full h-16 rounded-lg border-2 border-slate-200 shadow-inner bg-white"></div>
+                        </div>
+
+                        <div>
+                            <p class="text-xs font-bold text-slate-400 uppercase mb-1">Mã HEX</p>
+                            <div class="flex gap-2">
+                                <code id="hexValue" class="flex-1 p-2 bg-slate-100 rounded text-center font-mono font-bold text-slate-800">#FFFFFF</code>
+                                <button onclick="copyColor('hexValue')" class="p-2 bg-slate-800 text-white rounded hover:bg-slate-700 transition">
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2" />
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div>
+                            <p class="text-xs font-bold text-slate-400 uppercase mb-1">Mã RGB</p>
+                            <div class="flex gap-2">
+                                <code id="rgbValue" class="flex-1 p-2 bg-slate-100 rounded text-center font-mono font-bold text-slate-800">255, 255, 255</code>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="statusMsg" class="mt-4 p-2 text-xs text-center rounded hidden"></div>
+                </div>
+            </div>
+
+            <!-- Main: Image Display -->
+            <div class="lg:col-span-3">
+                <div id="canvas-container" class="min-h-[400px] flex items-center justify-center border-2 border-dashed border-slate-300">
+                    <p id="placeholder-text" class="text-slate-400 italic">Vui lòng chọn hoặc kéo thả ảnh vào đây...</p>
+                    <canvas id="mainCanvas" class="hidden"></canvas>
+                    <div id="magnifier">
+                        <canvas id="magnifier-canvas" width="120" height="120"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const imageInput = document.getElementById('imageInput');
+        const mainCanvas = document.getElementById('mainCanvas');
+        const magnifier = document.getElementById('magnifier');
+        const magnifierCanvas = document.getElementById('magnifier-canvas');
+        const mCtx = magnifierCanvas.getContext('2d');
+        const ctx = mainCanvas.getContext('2d', { willReadFrequently: true });
+        
+        const colorPreview = document.getElementById('colorPreview');
+        const hexValue = document.getElementById('hexValue');
+        const rgbValue = document.getElementById('rgbValue');
+        const placeholderText = document.getElementById('placeholder-text');
+        const statusMsg = document.getElementById('statusMsg');
+
+        let originalImage = null;
+
+        imageInput.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                const img = new Image();
+                img.onload = function() {
+                    originalImage = img;
+                    displayImage(img);
+                    placeholderText.classList.add('hidden');
+                    mainCanvas.classList.remove('hidden');
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        function displayImage(img) {
+            const maxWidth = document.getElementById('canvas-container').clientWidth;
+            const scale = Math.min(1, maxWidth / img.width);
+            
+            mainCanvas.width = img.width * scale;
+            mainCanvas.height = img.height * scale;
+            ctx.drawImage(img, 0, 0, mainCanvas.width, mainCanvas.height);
+        }
+
+        // Theo dõi chuột để lấy màu và cập nhật kính lúp
+        mainCanvas.addEventListener('mousemove', function(e) {
+            const rect = mainCanvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+
+            if (x < 0 || x >= mainCanvas.width || y < 0 || y >= mainCanvas.height) {
+                magnifier.style.display = 'none';
+                return;
+            }
+
+            // Lấy dữ liệu màu
+            const pixel = ctx.getImageData(x, y, 1, 1).data;
+            const r = pixel[0], g = pixel[1], b = pixel[2];
+            const hex = rgbToHex(r, g, b);
+
+            // Cập nhật UI
+            colorPreview.style.backgroundColor = hex;
+            hexValue.innerText = hex;
+            rgbValue.innerText = `${r}, ${g}, ${b}`;
+
+            // Kính lúp
+            magnifier.style.display = 'block';
+            magnifier.style.left = (e.pageX - 60) + 'px';
+            magnifier.style.top = (e.pageY - 140) + 'px';
+
+            // Vẽ vào kính lúp (phóng to)
+            mCtx.clearRect(0, 0, 120, 120);
+            mCtx.imageSmoothingEnabled = false;
+            // Cắt một vùng 12x12 xung quanh điểm di chuột và vẽ 120x120 (zoom 10x)
+            mCtx.drawImage(mainCanvas, x - 6, y - 6, 12, 12, 0, 0, 120, 120);
+            
+            // Vẽ hồng tâm cho kính lúp
+            mCtx.strokeStyle = 'rgba(255,255,255,0.8)';
+            mCtx.lineWidth = 1;
+            mCtx.strokeRect(55, 55, 10, 10);
+            mCtx.strokeStyle = 'rgba(0,0,0,0.5)';
+            mCtx.strokeRect(54, 54, 12, 12);
+        });
+
+        mainCanvas.addEventListener('mouseleave', () => {
+            magnifier.style.display = 'none';
+        });
+
+        mainCanvas.addEventListener('click', function() {
+            copyColor('hexValue');
+        });
+
+        function rgbToHex(r, g, b) {
+            return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase();
+        }
+
+        function copyColor(elementId) {
+            const text = document.getElementById(elementId).innerText;
+            
+            const textArea = document.createElement("textarea");
+            textArea.value = text;
+            document.body.appendChild(textArea);
+            textArea.select();
+            try {
+                document.execCommand('copy');
+                showStatus(`Đã copy: ${text}`, 'bg-green-100 text-green-700');
+            } catch (err) {
+                showStatus('Không thể copy!', 'bg-red-100 text-red-700');
+            }
+            document.body.removeChild(textArea);
+        }
+
+        function showStatus(msg, classes) {
+            statusMsg.innerText = msg;
+            statusMsg.className = `mt-4 p-2 text-xs text-center rounded ${classes}`;
+            statusMsg.classList.remove('hidden');
+            setTimeout(() => {
+                statusMsg.classList.add('hidden');
+            }, 2000);
+        }
+
+        // Xử lý khi resize cửa sổ
+        window.addEventListener('resize', () => {
+            if (originalImage) displayImage(originalImage);
+        });
+    </script>
+</body>
+</html>
